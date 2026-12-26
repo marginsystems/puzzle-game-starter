@@ -1,0 +1,26 @@
+{
+  "name": "prism-shift-starter",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Three.js 3D spatial puzzle game starter template for OpenWeb Arcade and Breeze",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "start": "node serve.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/sim.test.ts",
+    "settings": "node settings.mjs"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/three": "^0.172.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0"
+  }
+}
