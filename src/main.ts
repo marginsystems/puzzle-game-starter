@@ -2,6 +2,7 @@ import { ZenAudio } from './audio';
 import { GAME_CONFIG } from './config';
 import { GameHud, type GameMode } from './hud';
 import { PARSED_LEVELS } from './levels';
+import { RenderLifecycle } from './lifecycle';
 import { PuzzleScene } from './scene';
 import {
   type Direction,
@@ -47,6 +48,7 @@ class PrismShiftGame {
   private readonly scene: PuzzleScene;
   private readonly audio: ZenAudio;
   private readonly hud: GameHud;
+  private readonly lifecycle: RenderLifecycle;
 
   private mode: GameMode = 'title';
   private levelIndex = 0;
@@ -57,9 +59,7 @@ class PrismShiftGame {
   private lastLevelScore = 0;
   private lastLevelStars = 0;
   private lastReportedScore = 0;
-
-  private rafId = 0;
-  private lastFrameTime = performance.now();
+  private disposed = false;
 
   constructor() {
     document.title = GAME_CONFIG.name;
@@ -90,13 +90,25 @@ class PrismShiftGame {
       onPlayAgain: () => this.handlePlayAgain(),
     });
 
+    this.lifecycle = new RenderLifecycle({
+      canvas,
+      onFrame: (dt) => {
+        this.scene.update(dt, this.sim);
+      },
+      onDispose: () => {
+        this.teardownResources();
+      },
+    });
+
     this.bindEvents();
     this.exposeDebugGetter();
     this.refreshHud();
 
-    // Render initial live 3D frame immediately so frame 1 is vibrant
-    this.scene.update(0.016, this.sim);
-    this.startLoop();
+    // Render initial live 3D frame immediately when visible so frame 1 is vibrant
+    if (!document.hidden) {
+      this.scene.update(0.016, this.sim);
+    }
+    this.lifecycle.start();
   }
 
   private getTotalScore(): number {
@@ -144,93 +156,98 @@ class PrismShiftGame {
     });
   }
 
-  private bindEvents(): void {
-    window.addEventListener('resize', () => {
-      this.scene.resize(window.innerWidth, window.innerHeight);
-    });
+  private readonly onResize = (): void => {
+    if (this.disposed) return;
+    this.scene.resize(window.innerWidth, window.innerHeight);
+  };
 
-    window.addEventListener('keydown', (e) => {
-      const key = e.key;
-      const lower = key.toLowerCase();
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (this.disposed) return;
+    const key = e.key;
+    const lower = key.toLowerCase();
 
-      if (
-        key === 'ArrowUp' ||
-        key === 'ArrowDown' ||
-        key === 'ArrowLeft' ||
-        key === 'ArrowRight' ||
-        key === ' '
-      ) {
-        e.preventDefault();
+    if (
+      key === 'ArrowUp' ||
+      key === 'ArrowDown' ||
+      key === 'ArrowLeft' ||
+      key === 'ArrowRight' ||
+      key === ' '
+    ) {
+      e.preventDefault();
+    }
+
+    if (lower === 'm') {
+      this.handleToggleMute();
+      return;
+    }
+
+    if (key === 'Escape' || lower === 'p') {
+      if (this.mode === 'playing' || this.mode === 'paused') {
+        this.handleTogglePause();
       }
+      return;
+    }
 
-      if (lower === 'm') {
-        this.handleToggleMute();
+    if (this.mode === 'title') {
+      if (key === 'Enter' || key === ' ') {
+        this.startGame();
         return;
       }
-
-      if (key === 'Escape' || lower === 'p') {
-        if (this.mode === 'playing' || this.mode === 'paused') {
-          this.handleTogglePause();
-        }
-        return;
+      const dirFromTitle = this.keyToDirection(key, lower);
+      if (dirFromTitle) {
+        this.startGame();
+        this.handleMove(dirFromTitle);
       }
+      return;
+    }
 
-      if (this.mode === 'title') {
-        if (key === 'Enter' || key === ' ') {
-          this.startGame();
-          return;
-        }
-        const dirFromTitle = this.keyToDirection(key, lower);
-        if (dirFromTitle) {
-          this.startGame();
-          this.handleMove(dirFromTitle);
-        }
-        return;
-      }
-
-      if (this.mode === 'paused') {
-        if (key === 'Enter' || key === ' ') {
-          this.handleTogglePause();
-        } else if (lower === 'r') {
-          this.handleReset();
-        }
-        return;
-      }
-
-      if (this.mode === 'level_clear') {
-        if (key === 'Enter' || key === ' ' || lower === 'n') {
-          this.advanceLevel();
-        } else if (lower === 'r') {
-          this.handleReset();
-        }
-        return;
-      }
-
-      if (this.mode === 'victory') {
-        if (key === 'Enter' || key === ' ') {
-          this.handlePlayAgain();
-        }
-        return;
-      }
-
-      // Active gameplay controls
-      const dir = this.keyToDirection(key, lower);
-      if (dir) {
-        this.handleMove(dir);
-        return;
-      }
-
-      if (lower === 'z' || key === 'Backspace') {
-        e.preventDefault();
-        this.handleUndo();
+    if (this.mode === 'paused') {
+      if (key === 'Enter' || key === ' ') {
+        this.handleTogglePause();
       } else if (lower === 'r') {
         this.handleReset();
-      } else if (key === '[') {
-        this.loadLevel(this.levelIndex - 1);
-      } else if (key === ']') {
-        this.loadLevel(this.levelIndex + 1);
       }
-    });
+      return;
+    }
+
+    if (this.mode === 'level_clear') {
+      if (key === 'Enter' || key === ' ' || lower === 'n') {
+        this.advanceLevel();
+      } else if (lower === 'r') {
+        this.handleReset();
+      }
+      return;
+    }
+
+    if (this.mode === 'victory') {
+      if (key === 'Enter' || key === ' ') {
+        this.handlePlayAgain();
+      }
+      return;
+    }
+
+    // Active gameplay controls
+    const dir = this.keyToDirection(key, lower);
+    if (dir) {
+      this.handleMove(dir);
+      return;
+    }
+
+    if (lower === 'z' || key === 'Backspace') {
+      e.preventDefault();
+      this.handleUndo();
+    } else if (lower === 'r') {
+      this.handleReset();
+    } else if (key === '[') {
+      this.loadLevel(this.levelIndex - 1);
+    } else if (key === ']') {
+      this.loadLevel(this.levelIndex + 1);
+    }
+  };
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('keydown', this.onKeyDown);
   }
 
   private keyToDirection(key: string, lower: string): Direction | null {
@@ -393,19 +410,18 @@ class PrismShiftGame {
     });
   }
 
-  private startLoop(): void {
-    const tick = (now: number) => {
-      const dt = (now - this.lastFrameTime) / 1000;
-      this.lastFrameTime = now;
-      this.scene.update(dt, this.sim);
-      this.rafId = window.requestAnimationFrame(tick);
-    };
-    this.rafId = window.requestAnimationFrame(tick);
+  private teardownResources(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
+    this.hud.dispose();
+    this.audio.dispose();
+    this.scene.dispose();
   }
 
   public dispose(): void {
-    window.cancelAnimationFrame(this.rafId);
-    this.scene.dispose();
+    this.lifecycle.dispose();
   }
 }
 

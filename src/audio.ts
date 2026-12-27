@@ -40,6 +40,7 @@ export class ZenAudio {
   private ctx: AudioContext | null = null;
   private volume: number;
   private muted: boolean;
+  private disposed = false;
 
   constructor() {
     const prefs = readInitialAudioPrefs();
@@ -62,7 +63,7 @@ export class ZenAudio {
   }
 
   public unlock(): void {
-    if (this.muted) return;
+    if (this.disposed || this.muted) return;
     if (!this.ctx) {
       const AudioCtor =
         window.AudioContext ||
@@ -94,7 +95,7 @@ export class ZenAudio {
     delaySec = 0,
     freqEnd?: number
   ): void {
-    if (this.muted) return;
+    if (this.disposed || this.muted) return;
     this.unlock();
     if (!this.ctx || this.ctx.state !== 'running') return;
 
@@ -164,5 +165,19 @@ export class ZenAudio {
       this.playTone(n, 0.65, 'sine', 0.13, idx * 0.075);
       this.playTone(n * 2, 0.35, 'triangle', 0.04, idx * 0.075 + 0.02);
     });
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    const ctx = this.ctx;
+    this.ctx = null;
+    if (ctx && ctx.state !== 'closed') {
+      try {
+        void ctx.close().catch(() => {});
+      } catch {
+        // Ignore audio teardown errors
+      }
+    }
   }
 }

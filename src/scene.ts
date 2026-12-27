@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ACTIVE_PALETTE, GAME_CONFIG } from './config';
 import type { GridPos, ParsedLevel } from './levels';
+import { disposeObjectTree, disposeWebGLRenderer } from './lifecycle';
+import { clampPixelRatio, resolveRenderTier, type RenderTier } from './mobile-tier';
 import {
   type Direction,
   type MoveResult,
@@ -109,10 +111,13 @@ function shortestAngleLerp(current: number, target: number, alpha: number): numb
 }
 
 export class PuzzleScene {
+  private readonly renderTier: RenderTier;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly textures: ProceduralTextures;
+  private readonly proceduralTextureSet: ReadonlySet<THREE.Texture>;
+  private disposed = false;
 
   private readonly levelGroup = new THREE.Group();
   private readonly ambientGroup = new THREE.Group();
@@ -156,17 +161,20 @@ export class PuzzleScene {
 
   private readonly tmpVec = new THREE.Vector3();
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, renderTier: RenderTier = resolveRenderTier()) {
+    this.renderTier = renderTier;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: this.renderTier.antialias,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(
+      clampPixelRatio(window.devicePixelRatio, this.renderTier.maxPixelRatio)
+    );
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.renderTier.shadowMapType;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
 
@@ -181,6 +189,14 @@ export class PuzzleScene {
     );
 
     this.textures = createProceduralTextures(ACTIVE_PALETTE);
+    this.proceduralTextureSet = new Set<THREE.Texture>([
+      this.textures.floorMap,
+      this.textures.floorBump,
+      this.textures.wallMap,
+      this.textures.wallBump,
+      this.textures.iceMap,
+      this.textures.moteSprite,
+    ]);
 
     this.buildSkyAndLights();
     this.buildAmbientEnvironment();
@@ -255,7 +271,7 @@ export class PuzzleScene {
     const sun = new THREE.DirectionalLight(ACTIVE_PALETTE.sunColor, 2.25);
     sun.position.set(11, 18, 10);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(this.renderTier.shadowMapSize, this.renderTier.shadowMapSize);
     sun.shadow.camera.near = 2;
     sun.shadow.camera.far = 48;
     sun.shadow.camera.left = -13;
@@ -410,20 +426,11 @@ export class PuzzleScene {
   }
 
   private clearLevelGroup(): void {
-    while (this.levelGroup.children.length > 0) {
-      const child = this.levelGroup.children[0];
-      this.levelGroup.remove(child);
-      child.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material.dispose();
-          }
-        }
-      });
-    }
+    disposeObjectTree(this.levelGroup, {
+      disposeTextures: true,
+      excludeTextures: this.proceduralTextureSet,
+    });
+    this.levelGroup.clear();
     this.prismVisuals.clear();
     this.goalVisuals = [];
     this.switchVisuals = [];
@@ -436,6 +443,7 @@ export class PuzzleScene {
   }
 
   public loadState(sim: SimState): void {
+    if (this.disposed) return;
     this.clearLevelGroup();
     const { level } = sim;
     this.currentLevel = level;
@@ -913,10 +921,14 @@ export class PuzzleScene {
   }
 
   public resize(width: number, height: number): void {
+    if (this.disposed) return;
     const w = Math.max(1, width);
     const h = Math.max(1, height);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(
+      clampPixelRatio(window.devicePixelRatio, this.renderTier.maxPixelRatio)
+    );
     this.renderer.setSize(w, h, false);
     if (this.currentLevel) {
       this.computeCameraFraming(this.currentLevel);
@@ -1055,6 +1067,7 @@ export class PuzzleScene {
   }
 
   public update(dt: number, sim: SimState): void {
+    if (this.disposed) return;
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     this.elapsed += safeDt;
 
@@ -1242,6 +1255,9 @@ export class PuzzleScene {
   }
 
   public getRendererInfo(): { renderer: string; vendor: string; radius: number } {
+    if (this.disposed) {
+      return { renderer: 'disposed', vendor: 'disposed', radius: this.levelRadius };
+    }
     const gl = this.renderer.getContext();
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const renderer = ext
@@ -1254,8 +1270,21 @@ export class PuzzleScene {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.clearLevelGroup();
+    disposeObjectTree(this.scene, {
+      disposeTextures: true,
+      excludeTextures: this.proceduralTextureSet,
+    });
+    this.scene.clear();
+    this.ambientGroup.clear();
+    this.particleGroup.clear();
+    this.bgSpires = [];
+    this.sparks = [];
+    this.motes = null;
+    this.moteBasePositions = null;
     this.textures.dispose();
-    this.renderer.dispose();
+    disposeWebGLRenderer(this.renderer);
   }
 }

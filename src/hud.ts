@@ -36,6 +36,7 @@ export interface HudCallbacks {
 
 export class GameHud {
   private readonly root: HTMLElement;
+  private readonly canvas: HTMLCanvasElement;
   private readonly cb: HudCallbacks;
 
   private levelKickerEl!: HTMLElement;
@@ -56,13 +57,18 @@ export class GameHud {
 
   private lastRenderedMode: GameMode | null = null;
   private lastOverlaySignature = '';
+  private swipeStartX = 0;
+  private swipeStartY = 0;
+  private swipeTracking = false;
+  private disposed = false;
 
   constructor(root: HTMLElement, canvas: HTMLCanvasElement, callbacks: HudCallbacks) {
     this.root = root;
+    this.canvas = canvas;
     this.cb = callbacks;
     document.documentElement.style.setProperty('--accent', GAME_CONFIG.accentColor);
     this.buildDom();
-    this.bindSwipeGestures(canvas);
+    this.bindSwipeGestures();
   }
 
   private buildDom(): void {
@@ -138,93 +144,95 @@ export class GameHud {
     this.overlayCardEl = this.root.querySelector('[data-ref="overlayCard"]')!;
     this.touchEl = this.root.querySelector('[data-ref="touch"]')!;
 
-    this.root.addEventListener('click', (ev) => {
-      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
-        '[data-act], [data-dir], [data-overlay-act]'
-      );
-      if (target) {
-        const dir = target.dataset.dir as Direction | undefined;
-        if (dir) {
-          this.cb.onMove(dir);
-          return;
-        }
-        const act = target.dataset.act || target.dataset.overlayAct;
-        switch (act) {
-          case 'start':
-            this.cb.onStart();
-            break;
-          case 'undo':
-            this.cb.onUndo();
-            break;
-          case 'reset':
-            this.cb.onReset();
-            break;
-          case 'prev':
-            this.cb.onPrevLevel();
-            break;
-          case 'next':
-            this.cb.onNextLevel();
-            break;
-          case 'mute':
-            this.cb.onToggleMute();
-            break;
-          case 'pause':
-          case 'resume':
-            this.cb.onTogglePause();
-            break;
-          case 'play-again':
-            this.cb.onPlayAgain();
-            break;
-          default:
-            break;
-        }
-        return;
-      }
-
-      // Clicking anywhere on the title screen immediately starts gameplay
-      if (this.lastRenderedMode === 'title' && this.overlayEl.contains(ev.target as Node)) {
-        this.cb.onStart();
-      }
-    });
+    this.root.addEventListener('click', this.onRootClick);
   }
 
-  private bindSwipeGestures(canvas: HTMLCanvasElement): void {
-    let startX = 0;
-    let startY = 0;
-    let tracking = false;
-
-    canvas.addEventListener(
-      'pointerdown',
-      (e) => {
-        if (this.lastRenderedMode === 'title') {
+  private readonly onRootClick = (ev: MouseEvent): void => {
+    const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
+      '[data-act], [data-dir], [data-overlay-act]'
+    );
+    if (target) {
+      const dir = target.dataset.dir as Direction | undefined;
+      if (dir) {
+        this.cb.onMove(dir);
+        return;
+      }
+      const act = target.dataset.act || target.dataset.overlayAct;
+      switch (act) {
+        case 'start':
           this.cb.onStart();
-          return;
-        }
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
-        startX = e.clientX;
-        startY = e.clientY;
-        tracking = true;
-      },
-      { passive: true }
-    );
+          break;
+        case 'undo':
+          this.cb.onUndo();
+          break;
+        case 'reset':
+          this.cb.onReset();
+          break;
+        case 'prev':
+          this.cb.onPrevLevel();
+          break;
+        case 'next':
+          this.cb.onNextLevel();
+          break;
+        case 'mute':
+          this.cb.onToggleMute();
+          break;
+        case 'pause':
+        case 'resume':
+          this.cb.onTogglePause();
+          break;
+        case 'play-again':
+          this.cb.onPlayAgain();
+          break;
+        default:
+          break;
+      }
+      return;
+    }
 
-    canvas.addEventListener(
-      'pointerup',
-      (e) => {
-        if (!tracking) return;
-        tracking = false;
-        const dx = e.clientX - startX;
-        const dy = e.clientY - startY;
-        const dist = Math.hypot(dx, dy);
-        if (dist < 28) return;
-        if (Math.abs(dx) > Math.abs(dy)) {
-          this.cb.onMove(dx > 0 ? 'right' : 'left');
-        } else {
-          this.cb.onMove(dy > 0 ? 'down' : 'up');
-        }
-      },
-      { passive: true }
-    );
+    // Clicking anywhere on the title screen immediately starts gameplay
+    if (this.lastRenderedMode === 'title' && this.overlayEl.contains(ev.target as Node)) {
+      this.cb.onStart();
+    }
+  };
+
+  private readonly onCanvasPointerDown = (e: PointerEvent): void => {
+    if (this.lastRenderedMode === 'title') {
+      this.cb.onStart();
+      return;
+    }
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    this.swipeStartX = e.clientX;
+    this.swipeStartY = e.clientY;
+    this.swipeTracking = true;
+  };
+
+  private readonly onCanvasPointerUp = (e: PointerEvent): void => {
+    if (!this.swipeTracking) return;
+    this.swipeTracking = false;
+    const dx = e.clientX - this.swipeStartX;
+    const dy = e.clientY - this.swipeStartY;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 28) return;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      this.cb.onMove(dx > 0 ? 'right' : 'left');
+    } else {
+      this.cb.onMove(dy > 0 ? 'down' : 'up');
+    }
+  };
+
+  private bindSwipeGestures(): void {
+    this.canvas.addEventListener('pointerdown', this.onCanvasPointerDown, { passive: true });
+    this.canvas.addEventListener('pointerup', this.onCanvasPointerUp, { passive: true });
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.swipeTracking = false;
+    this.root.removeEventListener('click', this.onRootClick);
+    this.canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
+    this.canvas.removeEventListener('pointerup', this.onCanvasPointerUp);
   }
 
   public render(snap: HudSnapshot): void {
