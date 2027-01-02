@@ -347,6 +347,20 @@ body {
   letter-spacing: 0.03em;
 }
 
+.controls-legend.for-touch {
+  display: none;
+}
+
+@media (pointer: coarse) {
+  .controls-legend.for-touch {
+    display: block;
+  }
+
+  .controls-legend.for-keys {
+    display: none;
+  }
+}
+
 /* Touch Controls (visible on touch devices or narrow viewports) */
 .touch-controls {
   display: none;

@@ -272,7 +272,8 @@ export class GameHud {
         <div class="overlay-actions">
           <button class="btn-primary" data-overlay-act="start">Play Temple</button>
         </div>
-        <div class="controls-legend">WASD / Arrows Move &middot; Z Undo &middot; R Reset &middot; M Mute</div>
+        <div class="controls-legend for-touch">Swipe or arrow pad Move &middot; Undo takes back a step</div>
+        <div class="controls-legend for-keys">WASD / Arrows Move &middot; Z Undo &middot; R Reset &middot; M Mute</div>
       `;
     } else if (snap.mode === 'paused') {
       this.overlayCardEl.innerHTML = `
@@ -283,7 +284,7 @@ export class GameHud {
           <button class="btn-primary" data-overlay-act="resume">Resume</button>
           <button class="btn-secondary" data-overlay-act="reset">Reset Level</button>
         </div>
-        <div class="controls-legend">P / Esc Resume &middot; [ / ] Switch Level</div>
+        <div class="controls-legend for-keys">P / Esc Resume &middot; [ / ] Switch Level</div>
       `;
     } else if (snap.mode === 'level_clear') {
       const starsStr =
@@ -310,7 +311,7 @@ export class GameHud {
           <button class="btn-primary" data-overlay-act="next">Next Level</button>
           <button class="btn-secondary" data-overlay-act="reset">Replay</button>
         </div>
-        <div class="controls-legend">Enter / N Next Level &middot; R Replay</div>
+        <div class="controls-legend for-keys">Enter / N Next Level &middot; R Replay</div>
       `;
     } else if (snap.mode === 'victory') {
       this.overlayCardEl.innerHTML = `
